@@ -22,9 +22,9 @@ jobs:
       YEARS: "2023 2024 2025"
       PREFS: "62"            # 近畿全体なら "60 61 62 63 64 65"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -43,14 +43,31 @@ jobs:
           done
           ls data/honhyo_*.csv > /dev/null 2>&1 || { echo "::error::CSVが1つも取れてへん"; exit 1; }
 
+      - name: Download code book
+        run: |
+          mkdir -p processed
+          y=$(echo $YEARS | tr ' ' '\n' | tail -1)
+          curl -fsSL --retry 3 -A "Mozilla/5.0 (GitHub Actions)" -o processed/codebook.xlsx "https://www.npa.go.jp/publications/statistics/koutsuu/opendata/${y}/codebook_${y}.xlsx" || echo "::warning::コード表を取得できへんかった"
+
+      - name: Extract prefecture subset
+        run: python extract_subset.py data/honhyo_*.csv --pref $PREFS --out processed/honhyo_subset.csv.gz
+
       - name: Build heatmap
         run: python accident_heatmap.py data/honhyo_*.csv --pref $PREFS --out index.html
 
-      - name: Commit index.html
+      - name: Build analysis page
+        run: |
+          if [ -f analyze.py ]; then
+            pip install --quiet openpyxl
+            python analyze.py processed/honhyo_subset.csv.gz --codebook processed/codebook.xlsx --out analysis.html
+          fi
+
+      - name: Commit outputs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html
+          git add index.html processed
+          [ -f analysis.html ] && git add analysis.html
           if git diff --cached --quiet; then
             echo "変更なし"
           else
