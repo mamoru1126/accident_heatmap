@@ -92,6 +92,21 @@
 </section>
 
 <section>
+  <h2>増えてる？減ってる？（年・月の推移）</h2>
+  <div class="tabs" id="trTabs">
+    <button data-k="all" class="on">すべて</button>
+    <button data-k="ped">歩行者が関係</button>
+    <button data-k="bike">自転車が関係</button>
+    <button data-k="fatal">死亡事故</button>
+  </div>
+  <div class="stats" id="yearCards"></div>
+  <p class="sub" id="yearNote"></p>
+  <h3 style="font-size:15px;margin:18px 0 4px;">月ごとの1日あたり平均件数</h3>
+  <div id="monthChart"></div>
+  <ul class="findings" id="trFindings"></ul>
+</section>
+
+<section>
   <div class="note">
     <b>読み方の注意</b><br>
     ・件数は人身事故のみ（物損事故は含まない）。交通量や道路の長さで割っていないので、交通量の多い道・長い道ほど件数が多く出る。<br>
@@ -308,7 +323,88 @@ document.getElementById("fatalRate").innerHTML = rate.map((v,i)=>`<div title="${
   document.getElementById("findings").innerHTML = items.map(t=>`<li>${t}</li>`).join("");
 })();
 
-renderList(); select(0); renderHM("all");
+// ---------- 年・月の推移 ----------
+const YRS = D.years.map(String);
+const LAST = YRS[YRS.length - 1];
+const YCOL = ["#8c959f", "#0969da", "#d1242f", "#8250df", "#1a7f37"].slice(-YRS.length);
+const CMP_MONTHS = 10;  // 遅れて計上される分の影響が小さい 1〜10月で比べる
+const lateTotal = D.late_by_month.reduce((a, b) => a + b, 0);
+const sum = a => a.reduce((x, y) => x + y, 0);
+const pct = (a, b) => b ? ((a - b) / b * 100) : 0;
+const sgn = v => (v > 0 ? "+" : "") + v.toFixed(1) + "%";
+
+function renderTrend(k) {
+  const M = D.monthly[k];
+  // 年ごとのカード
+  let html = "";
+  YRS.forEach((y, i) => {
+    const tot = sum(M[y]), part = sum(M[y].slice(0, CMP_MONTHS));
+    let diff = "";
+    if (i > 0) {
+      const p = YRS[i - 1], dp = pct(part, sum(M[p].slice(0, CMP_MONTHS)));
+      diff = `<span style="color:${dp > 0 ? "#d1242f" : "#1a7f37"};font-size:13px">1〜10月 前年比 ${sgn(dp)}</span>`;
+    }
+    const mark = y === LAST ? "<span class='sub'>（12月分が未確定）</span>" : "";
+    html += `<div class="stat"><span class="sub">${y}年${mark}</span><b>${fmt(tot)}件</b>${diff}</div>`;
+  });
+  document.getElementById("yearCards").innerHTML = html;
+  document.getElementById("yearNote").textContent =
+    `※ 年末に起きた事故の一部は翌年のデータに遅れて入る（${Number(YRS[0]) - 1}年分の実績では${fmt(lateTotal)}件、うち12月が${fmt(D.late_by_month[11])}件）。` +
+    `そのため${LAST}年は年間合計が少なめに出るので、増減は各年の1〜10月どうしで比べている。`;
+
+  // 月別の折れ線（1日平均）
+  const W = 640, H = 300, L = 52, R = 16, T = 12, B = 36;
+  const vals = YRS.map(y => M[y].map((v, m) => v / D.mdays[y][m]));
+  const mx = Math.max(...vals.flat()) * 1.08, mn = Math.min(...vals.flat()) * 0.9;
+  const x = m => L + (W - L - R) * m / 11, yv = v => T + (H - T - B) * (1 - (v - mn) / (mx - mn));
+  let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`;
+  for (let g = 0; g <= 4; g++) {
+    const v = mn + (mx - mn) * g / 4, yy = yv(v);
+    s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#eaeef2"/><text x="${L - 6}" y="${yy + 4}" font-size="16" text-anchor="end" fill="#59636e">${v.toFixed(k === "fatal" ? 2 : 1)}</text>`;
+  }
+  for (let m = 0; m < 12; m++) s += `<text x="${x(m)}" y="${H - 10}" font-size="16" text-anchor="middle" fill="#59636e">${m + 1}月</text>`;
+  vals.forEach((row, i) => {
+    const y = YRS[i], last = y === LAST;
+    const solidTo = last ? 10 : 11;  // 最新年の11〜12月は未確定なので点線
+    const pts = row.map((v, m) => `${x(m)},${yv(v)}`);
+    s += `<polyline points="${pts.slice(0, solidTo + 1).join(" ")}" fill="none" stroke="${YCOL[i]}" stroke-width="${last ? 2.5 : 1.8}"/>`;
+    if (last) s += `<polyline points="${pts.slice(solidTo).join(" ")}" fill="none" stroke="${YCOL[i]}" stroke-width="2" stroke-dasharray="4 4"/>`;
+    row.forEach((v, m) => s += `<circle cx="${x(m)}" cy="${yv(v)}" r="3" fill="${YCOL[i]}"><title>${y}年${m + 1}月: 1日平均 ${v.toFixed(2)}件（${M[y][m]}件）</title></circle>`);
+  });
+  s += `</svg><div class="legend">` + YRS.map((y, i) =>
+    `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><span style="width:14px;height:3px;background:${YCOL[i]};display:inline-block"></span>${y}年${y === LAST ? "（点線＝未確定）" : ""}</span>`).join("") + `</div>`;
+  document.getElementById("monthChart").innerHTML = s;
+
+  // 読み取れること（未確定の最新年11〜12月は除いて平均）
+  const avg = Array(12).fill(0).map((_, m) => {
+    const ys = YRS.filter(y => !(y === LAST && m >= 10));
+    return sum(ys.map(y => M[y][m] / D.mdays[y][m])) / ys.length;
+  });
+  const order = avg.map((v, m) => [v, m]).sort((a, b) => b[0] - a[0]);
+  const hi = order.slice(0, 2).map(o => o[1] + 1), lo = order.slice(-2).map(o => o[1] + 1);
+  const spread = (order[0][0] / order[11][0] - 1) * 100;
+  const first = sum(M[YRS[0]].slice(0, CMP_MONTHS)), lastP = sum(M[LAST].slice(0, CMP_MONTHS));
+  document.getElementById("trFindings").innerHTML = [
+    `1〜10月で比べると、${YRS[0]}年→${LAST}年で ${sgn(pct(lastP, first))}（${fmt(first)}件→${fmt(lastP)}件）。`,
+    `1日あたりで多いのは ${hi.join("・")}月、少ないのは ${lo.join("・")}月。一番多い月は一番少ない月より約${Math.round(spread)}%多い。`,
+    (() => {
+      if (k === "fatal") return `死亡事故は月に十数件しかないので、月ごとの上下は偶然の揺れが大きい。`;
+      const full = YRS.filter(y => y !== LAST);  // 12月まで確定している年
+      const perDay = (y, ms) => sum(ms.map(m => M[y][m])) / sum(ms.map(m => D.mdays[y][m]));
+      const ok = full.filter(y => perDay(y, [10, 11]) > perDay(y, [0, 1])).length;
+      return ok === full.length
+        ? `12月まで確定している年（${full.join("・")}年）は、どの年も年末（11〜12月）が年明け（1〜2月）より多い。`
+        : `年末（11〜12月）と年明け（1〜2月）の多い少ないは、年によって違う。`;
+    })(),
+  ].map(t => `<li>${t}</li>`).join("");
+}
+document.getElementById("trTabs").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  document.querySelectorAll("#trTabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderTrend(b.dataset.k);
+});
+
+renderList(); select(0); renderHM("all"); renderTrend("all");
 </script>
 <script async src="https://maps.googleapis.com/maps/api/js?key=__GMAPS_KEY__&callback=initMap&v=weekly&language=ja&region=JP"></script>
 </body>

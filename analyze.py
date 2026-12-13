@@ -95,7 +95,12 @@ def prepare(path, police, express):
     dropped = int((~out["year"].isin(keep)).sum())
     if dropped:
         print(f"発生年が対象外の事故 {dropped} 件を除外（{sorted(set(yc.index) - set(keep))}年）")
-    return out[out["year"].isin(keep)].reset_index(drop=True)
+    # 対象期間の前年に発生して翌年ファイルに入った件数（月別）＝「遅れて計上される量」の実績
+    prev = out[out["year"] == min(keep) - 1]
+    late = np.bincount(prev["date"].dt.month - 1, minlength=12).tolist()
+    res = out[out["year"].isin(keep)].reset_index(drop=True)
+    res.attrs["late_by_month"] = late
+    return res
 
 
 def day_counts(d: pd.DataFrame) -> np.ndarray:
@@ -155,6 +160,16 @@ def build(d: pd.DataFrame):
     ny = len(years)
     res = {"years": years, "total": int(len(d)), "fatal": int(d["fatal"].sum()),
            "daycount": day_counts(d).tolist(), "wd_labels": WD_LABELS}
+
+    # 年・月の推移（カテゴリ別、年ごとに12か月の件数）
+    month = d["date"].dt.month.values - 1
+    def monthly(mask):
+        return {str(y): np.bincount(month[(d["year"].values == y) & mask], minlength=12).tolist() for y in years}
+    allm = np.ones(len(d), bool)
+    res["monthly"] = {"all": monthly(allm), "fatal": monthly(d["fatal"].values == 1),
+                      "ped": monthly(d["ped"].values == 1), "bike": monthly(d["bike"].values == 1)}
+    res["mdays"] = {str(y): [pd.Period(f"{y}-{m:02d}").days_in_month for m in range(1, 13)] for y in years}
+    res["late_by_month"] = d.attrs.get("late_by_month", [0] * 12)
 
     # 曜日×時間帯
     res["matrix"] = {
