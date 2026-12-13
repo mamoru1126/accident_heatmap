@@ -16,6 +16,7 @@ import argparse
 import csv
 import datetime
 import json
+import os
 import sys
 import unicodedata
 from pathlib import Path
@@ -117,7 +118,6 @@ HTML = """<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }
   #map { position: absolute; inset: 0; }
@@ -164,26 +164,47 @@ HTML = """<!DOCTYPE html>
   <fieldset id="wdays"><legend>曜日</legend></fieldset>
   <fieldset>
     <legend>ぼかし半径 <span id="radiusLabel"></span></legend>
-    <input type="range" id="radius" min="5" max="40" value="15">
+    <input type="range" id="radius" min="10" max="80" value="30">
   </fieldset>
   <div style="margin-top:8px"><a href="analysis.html">路線・多発地点・曜日×時間帯の分析 →</a></div>
   <div class="src">出典：警察庁「交通事故統計情報のオープンデータ」（人身事故）を加工して作成</div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/deck.gl@9/dist.min.js"></script>
 <script>
 // [lat, lon, year, month, hour, weekday(0=月), fatal, pref]
 const DATA = __DATA__;
 const PREF_NAMES = __PREFS__;
 const WD = ["月","火","水","木","金","土","日"];
+const CENTER = __CENTER__;
+// 白→黄→橙→赤（deck.gl の HeatmapLayer 用）
+const COLORS = [[255,255,178],[254,217,118],[254,178,76],[253,141,60],[240,59,32],[189,0,38]];
 
-const map = L.map("map", { preferCanvas: true }).setView(__CENTER__, 11);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-  attribution: '&copy; OpenStreetMap contributors &copy; CARTO', maxZoom: 19
-}).addTo(map);
+let map = null, overlay = null, lastPts = [], lastRadius = 30;
 
-const heat = L.heatLayer([], { radius: 15, blur: 15, maxZoom: 15, minOpacity: 0.3 }).addTo(map);
+function initMap() {
+  map = new google.maps.Map(document.getElementById("map"), {
+    center: { lat: CENTER[0], lng: CENTER[1] }, zoom: 11,
+    mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
+    clickableIcons: false, gestureHandling: "greedy",
+    styles: [
+      { featureType: "poi", stylers: [{ visibility: "off" }] },
+      { featureType: "transit", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+    ],
+  });
+  overlay = new deck.GoogleMapsOverlay({ layers: [] });
+  overlay.setMap(map);
+  draw();
+}
+window.initMap = initMap;
+
+function draw() {
+  if (!overlay) return;
+  overlay.setProps({ layers: [new deck.HeatmapLayer({
+    id: "heat", data: lastPts, getPosition: d => [d[1], d[0]], getWeight: 1,
+    radiusPixels: lastRadius, intensity: 1, threshold: 0.05, colorRange: COLORS, opacity: 0.75,
+  })] });
+}
 
 function checkboxes(id, values, labelFn) {
   const fs = document.getElementById(id);
@@ -215,10 +236,10 @@ function update() {
   for (const d of DATA) {
     if (!ys.has(d[2]) || !ps.has(d[7]) || !ws.has(d[5]) || !inHour(d[4])) continue;
     if (fatalOnly && !d[6]) continue;
-    pts.push([d[0], d[1], 1]);
+    pts.push(d);
   }
-  heat.setOptions({ radius: r, blur: r, max: fatalOnly ? 1 : undefined });
-  heat.setLatLngs(pts);
+  lastPts = pts; lastRadius = r;
+  draw();
   document.getElementById("count").textContent = pts.length.toLocaleString();
 }
 
@@ -230,6 +251,7 @@ document.getElementById("toggle").addEventListener("click", () => {
 });
 update();
 </script>
+<script async src="https://maps.googleapis.com/maps/api/js?key=__GMAPS_KEY__&callback=initMap&v=weekly&language=ja&region=JP"></script>
 </body>
 </html>
 """
@@ -251,7 +273,12 @@ def main():
     lon_c = sum(r[1] for r in rows) / len(rows)
     title = args.title or ("・".join(PREF_NAMES.get(p, str(p)) for p in args.pref) + " 交通事故ヒートマップ")
 
+    key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
+    if not key:
+        sys.exit("環境変数 GOOGLE_MAPS_API_KEY が空。Google Maps の API キーを設定してな")
+
     html = (HTML
+            .replace("__GMAPS_KEY__", key)
             .replace("__TITLE__", title)
             .replace("__DATA__", json.dumps(rows, separators=(",", ":")))
             .replace("__PREFS__", json.dumps({str(k): v for k, v in PREF_NAMES.items()}, ensure_ascii=False))

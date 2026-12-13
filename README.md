@@ -23,6 +23,17 @@ https://mamoru1126.github.io/accident_heatmap/analysis.html
 
 `extract_subset.py` で対象府県分だけを `processed/honhyo_subset.csv.gz` に抜き出し、`analyze.py` + `analysis_template.html` でページを生成する。府県道・市道の路線名はコード表に無いためコードのまま表示している。
 
+## 地図
+
+地図は Google Maps JavaScript API、ヒートマップや点の描画は deck.gl（`GoogleMapsOverlay`）を使う。
+（Google Maps の HeatmapLayer は 2026年5月で提供終了のため使っていない）
+
+API キーはリポジトリの Secret `GOOGLE_MAPS_API_KEY` に登録し、ビルド時に HTML へ埋め込む。
+公開ページに載る値なので、Google Cloud コンソールで次の制限を必ずかけること。
+
+- アプリケーションの制限：ウェブサイト → `https://mamoru1126.github.io/*`
+- API の制限：Maps JavaScript API のみ
+
 ## 更新
 
 - 手動: Actions タブ → accident-heatmap → Run workflow
@@ -43,6 +54,9 @@ https://mamoru1126.github.io/accident_heatmap/analysis.html
 
 ```
 curl -O https://www.npa.go.jp/publications/statistics/koutsuu/opendata/2025/honhyo_2025.csv
+```
+```
+export GOOGLE_MAPS_API_KEY=あなたのキー
 ```
 ```
 python3 accident_heatmap.py honhyo_2025.csv --out index.html

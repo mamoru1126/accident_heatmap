@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>大阪府 交通事故の路線・地点・時間帯分析</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root { --fg:#1f2328; --sub:#59636e; --line:#d1d9e0; --bg:#f6f8fa; --accent:#d1242f; --blue:#0969da; }
   * { box-sizing: border-box; }
@@ -46,8 +45,6 @@
   .legend .g { width:160px; height:10px; border-radius:5px; }
   .note { font-size:13px; color:var(--sub); background:var(--bg); padding:10px 12px; border-radius:8px; }
   .findings li { margin-bottom:4px; }
-  .hsnum { background:var(--accent); color:#fff; border-radius:50%; width:22px; height:22px; line-height:22px; text-align:center; font-size:11px; font-weight:700; border:2px solid #fff; box-shadow:0 0 3px rgba(0,0,0,.4); }
-  .hsnum.on { background:#000; }
   footer { max-width:1100px; margin:0 auto; padding:16px; font-size:12px; color:var(--sub); }
   a { color: var(--blue); }
 </style>
@@ -106,7 +103,7 @@
 
 <footer>出典：警察庁「交通事故統計情報のオープンデータ」を加工して作成</footer>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/deck.gl@9/dist.min.js"></script>
 <script>
 const D = __DATA__;
 const WD = D.wd_labels;
@@ -120,12 +117,41 @@ document.getElementById("stats").innerHTML =
   `<div class="stat"><span class="sub">1日平均</span><b>${(D.total / D.daycount.reduce((a,b)=>a+b,0)).toFixed(1)}件</b></div>`;
 document.getElementById("rad").textContent = D.radius_m;
 
-// ---------- 地図 ----------
-const map = L.map("map", { preferCanvas: true }).setView(D.center, 11);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-  attribution: '&copy; OpenStreetMap contributors &copy; CARTO', maxZoom: 19 }).addTo(map);
-const layer = L.layerGroup().addTo(map);
-const renderer = L.canvas({ padding: 0.5 });
+// ---------- 地図（Google Maps + deck.gl） ----------
+let map = null, overlay = null, pendingLayers = [], pendingView = null;
+
+function initMap() {
+  map = new google.maps.Map(document.getElementById("map"), {
+    center: { lat: D.center[0], lng: D.center[1] }, zoom: 11,
+    mapTypeControl: false, fullscreenControl: false, clickableIcons: false,
+    styles: [
+      { featureType: "poi", stylers: [{ visibility: "off" }] },
+      { featureType: "transit", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+    ],
+  });
+  overlay = new deck.GoogleMapsOverlay({ layers: pendingLayers });
+  overlay.setMap(map);
+  if (pendingView) applyView(pendingView);
+}
+window.initMap = initMap;
+
+function setLayers(layers) {
+  pendingLayers = layers;
+  if (overlay) overlay.setProps({ layers });
+}
+// view: {bounds:[[lat,lon],...]} または {center:[lat,lon], zoom}
+function applyView(view) {
+  pendingView = view;
+  if (!map) return;
+  if (view.bounds) {
+    const b = new google.maps.LatLngBounds();
+    view.bounds.forEach(p => b.extend({ lat: p[0], lng: p[1] }));
+    map.fitBounds(b, 20);
+  } else {
+    map.setCenter({ lat: view.center[0], lng: view.center[1] });
+    map.setZoom(view.zoom);
+  }
+}
 
 function bars(id, arr, cls, labels) {
   const mx = Math.max(...arr, 1);
@@ -138,7 +164,7 @@ function peakText(hours) {
   return top.map(h=>h+"時台").join("・");
 }
 
-let mode = "hotspots", selected = 0, hsMarkers = [];
+let mode = "hotspots", selected = 0;
 
 function showDetail(o, title, extra) {
   document.getElementById("detail").innerHTML =
@@ -148,32 +174,47 @@ function showDetail(o, title, extra) {
 }
 
 function drawRoutes(idx) {
-  layer.clearLayers();
   const r = D.routes[idx];
-  const latlngs = [];
-  r.pts.forEach(p => {
-    latlngs.push([p[0], p[1]]);
-    L.circleMarker([p[0], p[1]], { renderer, radius: p[2] ? 6 : 3, weight: p[2] ? 1 : 0,
-      color: "#000", fillColor: p[2] ? "#d1242f" : "#0969da", fillOpacity: p[2] ? 0.9 : 0.45 }).addTo(layer);
-  });
-  map.fitBounds(L.latLngBounds(latlngs), { padding: [20, 20] });
+  const pts = [...r.pts].sort((a, b) => a[2] - b[2]); // 死亡事故を上に描く
+  setLayers([new deck.ScatterplotLayer({
+    id: "route-" + idx, data: pts, getPosition: p => [p[1], p[0]],
+    radiusUnits: "pixels", getRadius: p => p[2] ? 6 : 3.5,
+    getFillColor: p => p[2] ? [209, 36, 47, 230] : [9, 105, 218, 130],
+    stroked: true, lineWidthUnits: "pixels", getLineWidth: p => p[2] ? 1 : 0, getLineColor: [0, 0, 0, 200],
+  })]);
+  applyView({ bounds: r.pts.map(p => [p[0], p[1]]) });
   showDetail(r, `${idx+1}位 ${r.name}`,
     `${fmt(r.n)}件（年平均 ${r.per_year}件）／死亡事故 ${r.fatal}件／歩行者 ${r.ped}件／自転車 ${r.bike}件<br>` +
     `<span class="sub">青＝事故地点、赤＝死亡事故</span>`);
 }
 
+let hsZoomed = false;
 function drawHotspots(idx) {
-  layer.clearLayers();
-  hsMarkers = D.hotspots.map((h, i) => {
-    L.circle([h.lat, h.lon], { radius: D.radius_m, color: "#d1242f", weight: 1, fillOpacity: 0.15 }).addTo(layer);
-    const m = L.marker([h.lat, h.lon], { icon: L.divIcon({ className: "", iconSize: [26,26],
-      html: `<div class="hsnum ${i===idx?"on":""}">${i+1}</div>` }), zIndexOffset: i===idx ? 1000 : -i })
-      .on("click", () => select(i, true)).addTo(layer);
-    return m;
-  });
-  const h = D.hotspots[idx];
-  if (map.__hsInit) map.setView([h.lat, h.lon], 16);
-  else { map.fitBounds(L.latLngBounds(D.hotspots.map(h=>[h.lat,h.lon])), { padding: [20,20] }); map.__hsInit = true; }
+  const data = D.hotspots.map((h, i) => ({ ...h, i })).reverse(); // 1位を一番上に
+  const sel = D.hotspots[idx];
+  setLayers([
+    new deck.ScatterplotLayer({
+      id: "hs-area", data, getPosition: h => [h.lon, h.lat],
+      radiusUnits: "meters", getRadius: D.radius_m,
+      getFillColor: [209, 36, 47, 40], stroked: true, getLineColor: [209, 36, 47, 160],
+      lineWidthUnits: "pixels", getLineWidth: 1,
+    }),
+    new deck.ScatterplotLayer({
+      id: "hs-pin-" + idx, data, getPosition: h => [h.lon, h.lat], pickable: true,
+      radiusUnits: "pixels", getRadius: h => h.i === idx ? 14 : 11,
+      getFillColor: h => h.i === idx ? [0, 0, 0, 255] : [209, 36, 47, 255],
+      stroked: true, lineWidthUnits: "pixels", getLineWidth: 2, getLineColor: [255, 255, 255, 255],
+      onClick: info => info.object && select(info.object.i, true),
+    }),
+    new deck.TextLayer({
+      id: "hs-num-" + idx, data, getPosition: h => [h.lon, h.lat], getText: h => String(h.i + 1),
+      getSize: 11, getColor: [255, 255, 255, 255], fontWeight: 700,
+      getTextAnchor: "middle", getAlignmentBaseline: "center",
+    }),
+  ]);
+  if (hsZoomed) applyView({ center: [sel.lat, sel.lon], zoom: 17 });
+  else { applyView({ bounds: D.hotspots.map(h => [h.lat, h.lon]) }); hsZoomed = true; }
+  const h = sel;
   showDetail(h, `${idx+1}位 ${h.police}署管内・${h.shape}`,
     `${h.n}件（年平均 ${(h.n/nYears).toFixed(1)}件）／死亡事故 ${h.fatal}件／歩行者 ${h.ped}件／自転車 ${h.bike}件<br>` +
     `主な路線：${h.routes.join("、")}<br>` +
@@ -210,7 +251,7 @@ document.getElementById("list").addEventListener("click", e => {
 document.getElementById("placeTabs").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   document.querySelectorAll("#placeTabs button").forEach(x => x.classList.toggle("on", x === b));
-  mode = b.dataset.k; selected = 0; map.__hsInit = false; renderList(); select(0);
+  mode = b.dataset.k; selected = 0; hsZoomed = false; renderList(); select(0);
 });
 
 // ---------- 曜日×時間帯 ----------
@@ -269,5 +310,6 @@ document.getElementById("fatalRate").innerHTML = rate.map((v,i)=>`<div title="${
 
 renderList(); select(0); renderHM("all");
 </script>
+<script async src="https://maps.googleapis.com/maps/api/js?key=__GMAPS_KEY__&callback=initMap&v=weekly&language=ja&region=JP"></script>
 </body>
 </html>

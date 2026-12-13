@@ -11,6 +11,7 @@
 import argparse
 import datetime as dt
 import json
+import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -193,10 +194,15 @@ def main():
     ap.add_argument("--template", default=str(Path(__file__).with_name("analysis_template.html")))
     args = ap.parse_args()
 
+    key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
+    if not key:
+        raise SystemExit("環境変数 GOOGLE_MAPS_API_KEY が空。Google Maps の API キーを設定してな")
+
     police, express = load_codebook(args.codebook)
     d = prepare(args.csv, police, express)
     res = build(d)
     html = Path(args.template).read_text(encoding="utf-8")
+    html = html.replace("__GMAPS_KEY__", key)
     html = html.replace("__DATA__", json.dumps(res, ensure_ascii=False, separators=(",", ":")))
     Path(args.out).write_text(html, encoding="utf-8")
     print(f"→ {args.out}: 事故 {res['total']} 件, 路線 {len(res['routes'])}, 多発地点 {len(res['hotspots'])}")
