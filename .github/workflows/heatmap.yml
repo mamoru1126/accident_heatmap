@@ -1,0 +1,59 @@
+name: accident-heatmap
+
+# 警察庁オープンデータを取得 → index.html を生成 → master に commit
+# （Pages は master の root から公開）
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 0 1 * *"   # 毎月1日 09:17 JST（データは年1回更新）
+
+permissions:
+  contents: write
+
+concurrency:
+  group: heatmap
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      YEARS: "2023 2024 2025"
+      PREFS: "62"            # 近畿全体なら "60 61 62 63 64 65"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download NPA open data
+        run: |
+          mkdir -p data
+          for y in $YEARS; do
+            url="https://www.npa.go.jp/publications/statistics/koutsuu/opendata/${y}/honhyo_${y}.csv"
+            echo "GET $url"
+            if curl -fsSL --retry 3 --retry-delay 10 -A "Mozilla/5.0 (GitHub Actions)" -o "data/honhyo_${y}.csv" "$url"; then
+              ls -lh "data/honhyo_${y}.csv"
+            else
+              echo "::warning::${y} のCSVを取得できへんかった: $url"
+              rm -f "data/honhyo_${y}.csv"
+            fi
+          done
+          ls data/honhyo_*.csv > /dev/null 2>&1 || { echo "::error::CSVが1つも取れてへん"; exit 1; }
+
+      - name: Build heatmap
+        run: python accident_heatmap.py data/honhyo_*.csv --pref $PREFS --out index.html
+
+      - name: Commit index.html
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          if git diff --cached --quiet; then
+            echo "変更なし"
+          else
+            git commit -m "Update heatmap ($(date -u +%Y-%m-%d))"
+            git push
+          fi

@@ -1,1 +1,46 @@
 # accident_heatmap
+
+大阪府の交通事故（人身事故）の多発エリアを地図上にヒートマップ表示する。
+
+公開ページ: https://mamoru1126.github.io/accident_heatmap/
+
+## 仕組み
+
+1. GitHub Actions（`.github/workflows/heatmap.yml`）が警察庁「交通事故統計情報のオープンデータ」の本票CSVをダウンロード
+2. `accident_heatmap.py` で大阪府分（都道府県コード 62）を抜き出し、緯度経度（度分秒）を10進度に変換
+3. Leaflet + leaflet.heat の単体HTML `index.html` を生成して master に commit
+4. GitHub Pages（master の root）で公開
+
+ページ上で、年・府県・事故の種類（死亡のみ）・時間帯・曜日・ぼかし半径を切り替えられる。
+
+## 更新
+
+- 手動: Actions タブ → accident-heatmap → Run workflow
+- 自動: 毎月1日に実行（元データは年1回更新）
+
+対象年・府県はワークフローの `YEARS` / `PREFS` で変更する。
+
+| コード | 府県 |
+|---|---|
+| 60 | 滋賀 |
+| 61 | 京都 |
+| 62 | 大阪 |
+| 63 | 兵庫 |
+| 64 | 奈良 |
+| 65 | 和歌山 |
+
+## 手元で動かす
+
+```
+curl -O https://www.npa.go.jp/publications/statistics/koutsuu/opendata/2025/honhyo_2025.csv
+```
+```
+python3 accident_heatmap.py honhyo_2025.csv --out index.html
+```
+
+標準ライブラリのみで動く（pip install 不要）。
+
+## 出典
+
+警察庁「交通事故統計情報のオープンデータ」を加工して作成。
+https://www.npa.go.jp/publications/statistics/koutsuu/opendata/index_opendata.html
