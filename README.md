@@ -13,6 +13,16 @@
 
 ページ上で、年・府県・事故の種類（死亡のみ）・時間帯・曜日・ぼかし半径を切り替えられる。
 
+### 分析ページ（analysis.html）
+
+https://mamoru1126.github.io/accident_heatmap/analysis.html
+
+- 多発地点ランキング：半径30m以内に事故が集中している場所の上位40（地図・ストリートビューリンク付き）
+- 路線ランキング：国道・府道・高速などの路線別件数の上位25（地図で事故地点を表示）
+- 曜日×時間帯：1日あたり平均件数のヒートマップ（全体・歩行者・自転車・死亡事故）、時間帯別の死亡率
+
+`extract_subset.py` で対象府県分だけを `processed/honhyo_subset.csv.gz` に抜き出し、`analyze.py` + `analysis_template.html` でページを生成する。府県道・市道の路線名はコード表に無いためコードのまま表示している。
+
 ## 更新
 
 - 手動: Actions タブ → accident-heatmap → Run workflow

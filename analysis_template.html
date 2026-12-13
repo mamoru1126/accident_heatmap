@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大阪府 交通事故の路線・地点・時間帯分析</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --fg:#1f2328; --sub:#59636e; --line:#d1d9e0; --bg:#f6f8fa; --accent:#d1242f; --blue:#0969da; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; color:var(--fg); line-height:1.6; }
+  header, section { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 18px; margin: 24px 0 8px; border-left: 4px solid var(--accent); padding-left: 8px; }
+  .sub { color: var(--sub); font-size: 13px; }
+  .stats { display:flex; gap:12px; flex-wrap:wrap; margin:12px 0; }
+  .stat { background:var(--bg); border-radius:8px; padding:8px 14px; }
+  .stat b { font-size: 20px; display:block; }
+  .tabs { display:flex; gap:6px; margin: 8px 0; flex-wrap:wrap; }
+  .tabs button { border:1px solid var(--line); background:#fff; padding:6px 12px; border-radius:16px; cursor:pointer; font-size:14px; }
+  .tabs button.on { background:var(--fg); color:#fff; border-color:var(--fg); }
+  #map { height: 460px; border-radius: 8px; border:1px solid var(--line); }
+  .grid { display:grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); gap: 16px; align-items:start; }
+  @media (max-width: 800px) { .grid { grid-template-columns: minmax(0,1fr); } #map { height: 380px; } }
+  .list { max-height: 520px; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+  .item { display:grid; grid-template-columns: 28px minmax(0,1fr) auto; gap:8px; padding:8px 10px; border-bottom:1px solid var(--line); cursor:pointer; align-items:center; }
+  .item:hover { background: var(--bg); }
+  .item.on { background: #fff8c5; }
+  .rank { font-weight:700; color:var(--sub); text-align:right; }
+  .name { font-weight:600; font-size:14px; overflow-wrap:anywhere; }
+  .meta { font-size:12px; color:var(--sub); }
+  .num { font-weight:700; font-size:16px; text-align:right; white-space:nowrap; }
+  .bar { height:4px; background:var(--accent); border-radius:2px; margin-top:3px; opacity:.6; }
+  .detail { margin-top:12px; background:var(--bg); border-radius:8px; padding:10px 12px; font-size:13px; }
+  .detail h3 { font-size:15px; margin:0 0 6px; }
+  .mini { display:flex; align-items:flex-end; gap:1px; height:60px; margin:4px 0 2px; }
+  .mini div { flex:1; background:var(--blue); min-height:1px; border-radius:1px 1px 0 0; }
+  .mini.wd div { background:#8250df; }
+  .axis { display:flex; justify-content:space-between; font-size:11px; color:var(--sub); }
+  table.hm { border-collapse:collapse; width:100%; table-layout:fixed; font-size:11px; }
+  table.hm th { font-weight:500; color:var(--sub); padding:2px 0; }
+  table.hm td { height:28px; text-align:center; border:1px solid #fff; color:#000; }
+  .hmwrap { overflow-x:auto; }
+  .hmwrap table { min-width: 640px; }
+  .legend { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--sub); margin:6px 0; }
+  .legend .g { width:160px; height:10px; border-radius:5px; }
+  .note { font-size:13px; color:var(--sub); background:var(--bg); padding:10px 12px; border-radius:8px; }
+  .findings li { margin-bottom:4px; }
+  .hsnum { background:var(--accent); color:#fff; border-radius:50%; width:22px; height:22px; line-height:22px; text-align:center; font-size:11px; font-weight:700; border:2px solid #fff; box-shadow:0 0 3px rgba(0,0,0,.4); }
+  .hsnum.on { background:#000; }
+  footer { max-width:1100px; margin:0 auto; padding:16px; font-size:12px; color:var(--sub); }
+  a { color: var(--blue); }
+</style>
+</head>
+<body>
+<header>
+  <h1>大阪府 交通事故の路線・地点・時間帯分析</h1>
+  <div class="sub" id="period"></div>
+  <div class="stats" id="stats"></div>
+  <div class="sub"><a href="./">← 事故ヒートマップに戻る</a></div>
+</header>
+
+<section>
+  <h2>どこで多い？</h2>
+  <div class="tabs" id="placeTabs">
+    <button data-k="hotspots" class="on">多発地点ランキング</button>
+    <button data-k="routes">路線ランキング</button>
+  </div>
+  <div class="grid">
+    <div>
+      <div id="map"></div>
+      <div class="detail" id="detail"></div>
+    </div>
+    <div>
+      <div class="list" id="list"></div>
+      <p class="sub" id="listNote"></p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>いつ多い？（曜日×時間帯）</h2>
+  <div class="tabs" id="hmTabs">
+    <button data-k="all" class="on">すべて</button>
+    <button data-k="ped">歩行者が関係</button>
+    <button data-k="bike">自転車が関係</button>
+    <button data-k="fatal">死亡事故</button>
+  </div>
+  <div class="legend"><span id="hmUnit"></span><span>少</span><div class="g" id="hmGrad"></div><span>多</span></div>
+  <div class="hmwrap"><table class="hm" id="hm"></table></div>
+  <h3 style="font-size:15px;margin:18px 0 4px;">時間帯ごとの「事故1件あたりの死亡率」</h3>
+  <div class="mini" id="fatalRate" style="height:90px"></div>
+  <div class="axis"><span>0時</span><span>6時</span><span>12時</span><span>18時</span><span>23時</span></div>
+  <ul class="findings" id="findings"></ul>
+</section>
+
+<section>
+  <div class="note">
+    <b>読み方の注意</b><br>
+    ・件数は人身事故のみ（物損事故は含まない）。交通量や道路の長さで割っていないので、交通量の多い道・長い道ほど件数が多く出る。<br>
+    ・府県道・市道の路線名はオープンデータのコード表に載っていないため、コードのまま表示している（地図で道筋を確認してな）。市町村道は全路線が1つのコードにまとめられているため、路線ランキングから除外し、多発地点ランキングで拾っている。<br>
+    ・多発地点は、事故地点から半径<span id="rad"></span>m以内に入る事故をまとめて数えたもの。<br>
+    ・高速道路の事故は、地点の座標がキロポスト単位で丸められている場合がある。
+  </div>
+</section>
+
+<footer>出典：警察庁「交通事故統計情報のオープンデータ」を加工して作成</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const D = __DATA__;
+const WD = D.wd_labels;
+const nYears = D.years.length;
+const fmt = n => n.toLocaleString();
+
+document.getElementById("period").textContent = `${D.years[0]}〜${D.years[D.years.length-1]}年（${nYears}年分）の人身事故`;
+document.getElementById("stats").innerHTML =
+  `<div class="stat"><span class="sub">事故件数</span><b>${fmt(D.total)}</b></div>` +
+  `<div class="stat"><span class="sub">うち死亡事故</span><b>${fmt(D.fatal)}</b></div>` +
+  `<div class="stat"><span class="sub">1日平均</span><b>${(D.total / D.daycount.reduce((a,b)=>a+b,0)).toFixed(1)}件</b></div>`;
+document.getElementById("rad").textContent = D.radius_m;
+
+// ---------- 地図 ----------
+const map = L.map("map", { preferCanvas: true }).setView(D.center, 11);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+  attribution: '&copy; OpenStreetMap contributors &copy; CARTO', maxZoom: 19 }).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const renderer = L.canvas({ padding: 0.5 });
+
+function bars(id, arr, cls, labels) {
+  const mx = Math.max(...arr, 1);
+  return `<div class="mini ${cls||""}">${arr.map((v,i)=>`<div title="${labels?labels[i]:i+"時"}: ${v}件" style="height:${v/mx*100}%"></div>`).join("")}</div>`;
+}
+const hourAxis = `<div class="axis"><span>0時</span><span>6時</span><span>12時</span><span>18時</span><span>23時</span></div>`;
+const wdAxis = `<div class="axis">${WD.map(w=>`<span>${w}</span>`).join("")}</div>`;
+function peakText(hours) {
+  const top = hours.map((v,i)=>[v,i]).sort((a,b)=>b[0]-a[0]).slice(0,3).map(x=>x[1]).sort((a,b)=>a-b);
+  return top.map(h=>h+"時台").join("・");
+}
+
+let mode = "hotspots", selected = 0, hsMarkers = [];
+
+function showDetail(o, title, extra) {
+  document.getElementById("detail").innerHTML =
+    `<h3>${title}</h3><div>${extra}</div>` +
+    `<div style="margin-top:6px">時間帯別（多いのは ${peakText(o.hours)}）</div>${bars("h", o.hours)}${hourAxis}` +
+    `<div style="margin-top:6px">曜日別</div>${bars("w", o.wds, "wd", WD)}${wdAxis}`;
+}
+
+function drawRoutes(idx) {
+  layer.clearLayers();
+  const r = D.routes[idx];
+  const latlngs = [];
+  r.pts.forEach(p => {
+    latlngs.push([p[0], p[1]]);
+    L.circleMarker([p[0], p[1]], { renderer, radius: p[2] ? 6 : 3, weight: p[2] ? 1 : 0,
+      color: "#000", fillColor: p[2] ? "#d1242f" : "#0969da", fillOpacity: p[2] ? 0.9 : 0.45 }).addTo(layer);
+  });
+  map.fitBounds(L.latLngBounds(latlngs), { padding: [20, 20] });
+  showDetail(r, `${idx+1}位 ${r.name}`,
+    `${fmt(r.n)}件（年平均 ${r.per_year}件）／死亡事故 ${r.fatal}件／歩行者 ${r.ped}件／自転車 ${r.bike}件<br>` +
+    `<span class="sub">青＝事故地点、赤＝死亡事故</span>`);
+}
+
+function drawHotspots(idx) {
+  layer.clearLayers();
+  hsMarkers = D.hotspots.map((h, i) => {
+    L.circle([h.lat, h.lon], { radius: D.radius_m, color: "#d1242f", weight: 1, fillOpacity: 0.15 }).addTo(layer);
+    const m = L.marker([h.lat, h.lon], { icon: L.divIcon({ className: "", iconSize: [26,26],
+      html: `<div class="hsnum ${i===idx?"on":""}">${i+1}</div>` }), zIndexOffset: i===idx ? 1000 : -i })
+      .on("click", () => select(i, true)).addTo(layer);
+    return m;
+  });
+  const h = D.hotspots[idx];
+  if (map.__hsInit) map.setView([h.lat, h.lon], 16);
+  else { map.fitBounds(L.latLngBounds(D.hotspots.map(h=>[h.lat,h.lon])), { padding: [20,20] }); map.__hsInit = true; }
+  showDetail(h, `${idx+1}位 ${h.police}署管内・${h.shape}`,
+    `${h.n}件（年平均 ${(h.n/nYears).toFixed(1)}件）／死亡事故 ${h.fatal}件／歩行者 ${h.ped}件／自転車 ${h.bike}件<br>` +
+    `主な路線：${h.routes.join("、")}<br>` +
+    `<a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${h.lat},${h.lon}" target="_blank" rel="noopener">ストリートビューで見る</a>`);
+}
+
+function renderList() {
+  const arr = mode === "routes" ? D.routes : D.hotspots;
+  const mx = arr[0].n;
+  document.getElementById("list").innerHTML = arr.map((o, i) => {
+    const name = mode === "routes" ? o.name : `${o.police}署管内・${o.shape}`;
+    const meta = mode === "routes" ? `${o.type}／死亡 ${o.fatal}・歩行者 ${o.ped}・自転車 ${o.bike}`
+                                   : `${o.routes.join("、")}／自転車 ${o.bike}・歩行者 ${o.ped}`;
+    return `<div class="item ${i===selected?"on":""}" data-i="${i}"><div class="rank">${i+1}</div>` +
+      `<div><div class="name">${name}</div><div class="meta">${meta}</div><div class="bar" style="width:${o.n/mx*100}%"></div></div>` +
+      `<div class="num">${fmt(o.n)}<span class="meta">件</span></div></div>`;
+  }).join("");
+  const ex = D.excluded;
+  document.getElementById("listNote").textContent = mode === "routes"
+    ? `※ 市町村道（${fmt(ex["市町村道（一括）"]||0)}件）とその他の道路（${fmt(ex["その他の道路"]||0)}件）は路線を区別できないため除外。件数は${nYears}年間の合計。`
+    : `※ 半径${D.radius_m}m以内の事故を1地点として数えた${nYears}年間の合計。地点を押すと地図が寄る。`;
+}
+
+function select(i, fromMap) {
+  selected = i;
+  document.querySelectorAll("#list .item").forEach(el => el.classList.toggle("on", +el.dataset.i === i));
+  if (mode === "routes") drawRoutes(i); else drawHotspots(i);
+  if (fromMap) document.querySelector(`#list .item[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+document.getElementById("list").addEventListener("click", e => {
+  const it = e.target.closest(".item"); if (it) select(+it.dataset.i);
+});
+document.getElementById("placeTabs").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  document.querySelectorAll("#placeTabs button").forEach(x => x.classList.toggle("on", x === b));
+  mode = b.dataset.k; selected = 0; map.__hsInit = false; renderList(); select(0);
+});
+
+// ---------- 曜日×時間帯 ----------
+function color(t) { // 0..1 → 白〜黄〜赤
+  const stops = [[255,255,255],[255,237,160],[254,178,76],[240,59,32],[165,15,21]];
+  const x = Math.min(Math.max(t,0),1) * (stops.length-1), i = Math.min(Math.floor(x), stops.length-2), f = x - i;
+  const c = stops[i].map((v,k)=>Math.round(v + (stops[i+1][k]-v)*f));
+  return `rgb(${c})`;
+}
+document.getElementById("hmGrad").style.background = `linear-gradient(90deg,${[0,.25,.5,.75,1].map(color).join(",")})`;
+
+function renderHM(k) {
+  const m = D.matrix[k];
+  const perDay = k !== "fatal";
+  const vals = m.map((row, w) => row.map(v => perDay ? v / D.daycount[w] : v / nYears));
+  const mx = Math.max(...vals.flat());
+  document.getElementById("hmUnit").textContent = perDay ? "1日あたり平均件数" : "年あたり件数";
+  let h = `<tr><th style="width:28px"></th>${[...Array(24).keys()].map(i=>`<th>${i}</th>`).join("")}</tr>`;
+  vals.forEach((row, w) => {
+    h += `<tr><th>${WD[w]}</th>` + row.map((v,hr) => {
+      const t = v / mx;
+      return `<td style="background:${color(t)};color:${t>.6?"#fff":"#000"}" title="${WD[w]}曜 ${hr}時台: ${v.toFixed(2)}">${v >= (perDay?0.95:0.5) ? (perDay? v.toFixed(1) : v.toFixed(1)) : ""}</td>`;
+    }).join("") + "</tr>";
+  });
+  document.getElementById("hm").innerHTML = h;
+}
+document.getElementById("hmTabs").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  document.querySelectorAll("#hmTabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderHM(b.dataset.k);
+});
+
+// 死亡率
+const allH = Array(24).fill(0), fatH = Array(24).fill(0);
+D.matrix.all.forEach(r => r.forEach((v,i)=>allH[i]+=v));
+D.matrix.fatal.forEach(r => r.forEach((v,i)=>fatH[i]+=v));
+const rate = allH.map((v,i)=> v ? fatH[i]/v*100 : 0);
+const rmx = Math.max(...rate);
+document.getElementById("fatalRate").innerHTML = rate.map((v,i)=>`<div title="${i}時台: ${v.toFixed(2)}%（${fatH[i]}/${allH[i]}件）" style="height:${v/rmx*100}%;background:${v>1?"#d1242f":"#8c959f"}"></div>`).join("");
+
+// 自動で読み取れること
+(function findings() {
+  const perWd = D.matrix.all.map((r,w)=>r.reduce((a,b)=>a+b,0)/D.daycount[w]);
+  const maxW = perWd.indexOf(Math.max(...perWd)), minW = perWd.indexOf(Math.min(...perWd));
+  const cells = [];
+  D.matrix.all.forEach((r,w)=>r.forEach((v,h)=>cells.push([v/D.daycount[w],w,h])));
+  cells.sort((a,b)=>b[0]-a[0]);
+  const day = rate.slice(7,18).reduce((a,b)=>a+b,0)/11, night = [22,23,0,1,2,3,4].map(i=>rate[i]).reduce((a,b)=>a+b,0)/7;
+  const items = [
+    `一番多い曜日は${WD[maxW]}曜（1日平均${perWd[maxW].toFixed(1)}件）、一番少ないのは${WD[minW]}曜（${perWd[minW].toFixed(1)}件）。`,
+    `一番多い時間帯は ${cells.slice(0,3).map(c=>`${WD[c[1]]}曜${c[2]}時台`).join("・")}（通勤・通学の時間帯）。`,
+    `事故1件あたりの死亡率は、深夜（22〜4時台）が平均${night.toFixed(1)}%で、昼間（7〜17時台）の${day.toFixed(1)}%の約${Math.round(night/day)}倍。件数は少ないけど、起きると重大になりやすい。`,
+  ];
+  document.getElementById("findings").innerHTML = items.map(t=>`<li>${t}</li>`).join("");
+})();
+
+renderList(); select(0); renderHM("all");
+</script>
+</body>
+</html>

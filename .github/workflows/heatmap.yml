@@ -58,7 +58,7 @@ jobs:
       - name: Build analysis page
         run: |
           if [ -f analyze.py ]; then
-            pip install --quiet openpyxl
+            pip install --quiet openpyxl pandas numpy scipy
             python analyze.py processed/honhyo_subset.csv.gz --codebook processed/codebook.xlsx --out analysis.html
           fi
 

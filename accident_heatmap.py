@@ -101,7 +101,14 @@ def load(paths, prefs):
                 fatal = 1 if r[idx["kind"]].strip() == "1" else 0
                 rows.append([round(lat, 5), round(lon, 5), y, mo, hour, wd, fatal, pref])
             print(f"{path}: 対象 {n_all} 件（座標・日時なしで除外 {n_skip} 件）")
-    return rows
+    # 各年のファイルには前年以前の発生分が少し混ざるので、件数の少ない年は落とす
+    yc = {}
+    for r in rows:
+        yc[r[2]] = yc.get(r[2], 0) + 1
+    keep = {y for y, c in yc.items() if c >= max(yc.values()) * 0.2}
+    if len(keep) < len(yc):
+        print(f"発生年が {sorted(set(yc) - keep)} の事故を除外")
+    return [r for r in rows if r[2] in keep]
 
 
 HTML = """<!DOCTYPE html>
@@ -159,6 +166,7 @@ HTML = """<!DOCTYPE html>
     <legend>ぼかし半径 <span id="radiusLabel"></span></legend>
     <input type="range" id="radius" min="5" max="40" value="15">
   </fieldset>
+  <div style="margin-top:8px"><a href="analysis.html">路線・多発地点・曜日×時間帯の分析 →</a></div>
   <div class="src">出典：警察庁「交通事故統計情報のオープンデータ」（人身事故）を加工して作成</div>
 </div>
 
